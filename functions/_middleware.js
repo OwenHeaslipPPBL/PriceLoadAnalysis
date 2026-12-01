@@ -31,6 +31,13 @@ export async function onRequest(context) {
   if (!who.email && env.ACCESS_AUD_PREVIEW && who.status === 403 && who.error === "not this application") {
     who = await accessUser(request, Object.assign({}, env, { ACCESS_AUD: env.ACCESS_AUD_PREVIEW }));
   }
-  if (who.email) return next();
+  if (who.email) {
+    const res = await next();
+    if (res.status === 101 || res.webSocket) return res;   // the presence WebSocket goes back untouched
+    // "x-pp-guard: verified" = this guard ran and passed (lets a check see the guard is live; Access hides it otherwise)
+    const out = new Response(res.body, res);
+    out.headers.set("x-pp-guard", "verified");
+    return out;
+  }
   return refuse(who.status === 503 ? 503 : 403, who.error || "not signed in");
 }
