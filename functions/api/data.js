@@ -20,7 +20,7 @@
 
 const BUCKET = "pricing-page";
 const PATH_RE = /^\d{8}T\d{6}\/pp-[a-z]+\.json\.gz$/;
-const KEYS = { at: 0, team: "", keys: null };
+const KEYS = { at: 0, team: "", keys: null, forcedAt: 0 };
 
 function json(obj, status) {
   return new Response(JSON.stringify(obj), {
@@ -38,15 +38,26 @@ function b64urlBytes(s) {
   return out;
 }
 
-async function accessKeys(team) {
-  if (KEYS.keys && KEYS.team === team && Date.now() - KEYS.at < 3600e3) return KEYS.keys;
-  const r = await fetch("https://" + team + "/cdn-cgi/access/certs");
-  if (!r.ok) throw new Error("certs " + r.status);
-  const j = await r.json();
-  KEYS.keys = (j && j.keys) || [];
-  KEYS.team = team;
-  KEYS.at = Date.now();
-  return KEYS.keys;
+// 12/01 (functions/_middleware.js now checks EVERY request with accessUser): keys we already hold are kept when a re-read
+// fails (Access's key page briefly down must not lock out signed-in users), and a forced re-read (a token naming a key we
+// do not hold) happens at most once a minute, so made-up key ids cannot make every request fetch or wipe the cache.
+async function accessKeys(team, force) {
+  const have = KEYS.keys && KEYS.team === team;
+  if (have && !force && Date.now() - KEYS.at < 3600e3) return KEYS.keys;
+  if (have && force && Date.now() - KEYS.forcedAt < 60e3) return KEYS.keys;
+  if (force) KEYS.forcedAt = Date.now();
+  try {
+    const r = await fetch("https://" + team + "/cdn-cgi/access/certs");
+    if (!r.ok) throw new Error("certs " + r.status);
+    const j = await r.json();
+    KEYS.keys = (j && j.keys) || [];
+    KEYS.team = team;
+    KEYS.at = Date.now();
+    return KEYS.keys;
+  } catch (e) {
+    if (have) return KEYS.keys;
+    throw e;
+  }
 }
 
 // {email} for a valid Access user token for THIS application, else {status, error}.
@@ -79,8 +90,7 @@ export async function accessUser(request, env, now) {
   let jwk = keys.find((k) => k.kid === head.kid);
   if (!jwk) {   // 11/24 review: Access rotated its signing keys: read them again once instead of refusing for up to an hour
     try {
-      KEYS.at = 0;
-      keys = await accessKeys(team);
+      keys = await accessKeys(team, true);
       jwk = keys.find((k) => k.kid === head.kid);
     } catch (e) { /* refused below */ }
   }
