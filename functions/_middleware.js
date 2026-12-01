@@ -28,7 +28,10 @@ export async function onRequest(context) {
   if (host === "localhost" || host === "127.0.0.1") return next();
 
   let who = await accessUser(request, env);
-  if (!who.email && env.ACCESS_AUD_PREVIEW && who.status === 403 && who.error === "not this application") {
+  // 12/01 (LEAD AGENT review): the preview application's audience counts ONLY on a per-deployment host
+  // (<id>.<project>.pages.dev), never on the production address, so loosening the preview app cannot open production.
+  const perDeployment = /^[^.]+\.[^.]+\.pages\.dev$/i.test(host);
+  if (!who.email && perDeployment && env.ACCESS_AUD_PREVIEW && who.status === 403 && who.error === "not this application") {
     who = await accessUser(request, Object.assign({}, env, { ACCESS_AUD: env.ACCESS_AUD_PREVIEW }));
   }
   if (who.email) {
